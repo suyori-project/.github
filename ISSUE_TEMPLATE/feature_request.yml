@@ -1,0 +1,23 @@
+name: Feature / Contract Proposal
+description: Propose a new capability, schema addition, or architectural improvement.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem statement
+      description: What user, operator, or plugin-developer need does this solve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed design
+      description: Describe how this fits Suyori's declarative, modular, contract-first architecture.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Why simpler approaches or existing extension points do not suffice.

@@ -1,0 +1,55 @@
+name: Reusable Contracts CI
+
+on:
+  workflow_call:
+    inputs:
+      buf_version:
+        type: string
+        default: "v1.76.0"
+      buf_sha256:
+        type: string
+        default: "a5207dc47826c273d84ce310b803e802c44d5de7d00e999ab3f240905696a0b8"
+
+jobs:
+  contracts:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install verified buf CLI
+        env:
+          BUF_VERSION: ${{ inputs.buf_version }}
+          BUF_SHA256: ${{ inputs.buf_sha256 }}
+        run: |
+          set -euo pipefail
+          curl -fsSL "https://github.com/bufbuild/buf/releases/download/${BUF_VERSION}/buf-Linux-x86_64" -o /tmp/buf
+          echo "${BUF_SHA256}  /tmp/buf" | sha256sum -c -
+          install -m 0755 /tmp/buf /usr/local/bin/buf
+          buf --version
+
+      - name: Buf build
+        run: buf build -o /dev/null
+
+      - name: Buf lint
+        run: buf lint
+
+      - name: Buf format check
+        run: buf format --diff --exit-code
+
+      - name: Buf breaking check (against main on PRs)
+        if: github.event_name == 'pull_request'
+        run: buf breaking --against "https://github.com/${{ github.repository }}.git#branch=main"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install schema validators
+        run: python3 -m pip install --no-cache-dir jsonschema pyyaml referencing
+
+      - name: Validate JSON Schemas and examples
+        run: python3 scripts/validate_schemas.py

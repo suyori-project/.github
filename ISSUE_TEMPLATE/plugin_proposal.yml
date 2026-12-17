@@ -1,0 +1,41 @@
+name: Official Plugin Proposal
+description: Propose a new protocol-generic or official metadata/tracker plugin repository.
+labels: ["plugin"]
+body:
+  - type: dropdown
+    id: category
+    attributes:
+      label: Plugin category
+      options:
+        - identity
+        - library
+        - metadata
+        - mapping
+        - catalog
+        - recommendation
+        - indexer
+        - release-intelligence
+        - source
+        - storage
+        - subtitles
+        - playback-enrichment
+        - playback-transform
+        - notifications
+        - presence
+        - import-export
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Protocol or official API scope
+      description: Confirm this implements an open/standard protocol or official metadata/tracking API.
+    validations:
+      required: true
+  - type: textarea
+    id: capabilities
+    attributes:
+      label: Supported capabilities & limitations
+      description: Which contract capabilities does this provider support, and which require core degradation?
+    validations:
+      required: true

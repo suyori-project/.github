@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Documentation
+    url: https://github.com/suyori-project/docs
+    about: Read architecture, operator, and plugin development guides.
+  - name: Contracts & Schemas
+    url: https://github.com/suyori-project/contracts
+    about: Browse versioned Protobuf/ConnectRPC definitions and JSON Schemas.
