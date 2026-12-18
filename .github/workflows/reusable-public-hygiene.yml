@@ -32,7 +32,74 @@ jobs:
           install -m 0755 /tmp/gitleaks /usr/local/bin/gitleaks
           gitleaks git --no-banner --redact --verbose
 
-      - name: Check repository license files
+      - name: Check repository license and notice files
         run: |
-          test -f LICENSE || (test -f LICENSE-MIT && test -f LICENSE-APACHE)
-          test -f THIRD_PARTY_NOTICES.md
+          set -euo pipefail
+          test -s LICENSE || (test -s LICENSE-MIT && test -s LICENSE-APACHE)
+          test -s THIRD_PARTY_NOTICES.md
+          if grep -Eiq '^\s*license\s*=\s*"UNLICENSED"' Cargo.toml package.json pyproject.toml 2>/dev/null; then
+            echo "::error::Public repositories must never declare UNLICENSED."
+            exit 1
+          fi
+
+      - name: Enforce linked GitHub Issue and verification evidence on PRs
+        if: github.event_name == 'pull_request'
+        env:
+          PR_ACTOR: ${{ github.actor }}
+          PR_EVENT_PATH: ${{ github.event_path }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          import sys
+
+          actor = os.environ.get("PR_ACTOR", "")
+          if actor in {"dependabot[bot]", "renovate[bot]", "github-actions[bot]"}:
+              print(f"Skipping PR governance check for bot actor `{actor}`.")
+              sys.exit(0)
+
+          with open(os.environ["PR_EVENT_PATH"], "r", encoding="utf-8") as fh:
+              payload = json.load(fh)
+
+          pr = payload.get("pull_request") or {}
+          labels = {lbl.get("name", "").lower() for lbl in pr.get("labels", [])}
+          if "no-issue-needed" in labels:
+              print("Skipping PR governance check (`no-issue-needed` label present).")
+              sys.exit(0)
+
+          body = pr.get("body") or ""
+          # Strip HTML comments before evaluating real content
+          clean = re.sub(r"<!--.*?-->", "", body, flags=re.DOTALL)
+
+          issue_ref = re.search(
+              r"(?i)\b(?:closes|close|closed|fixes|fix|fixed|resolves|resolve|resolved|refs|part of)\s+"
+              r"(?:(?:[a-z0-9_.-]+/[a-z0-9_.-]+)?#\d+|https://github\.com/suyori-project/[a-z0-9_.-]+/issues/\d+)",
+              clean,
+          )
+          errors = []
+          if not issue_ref:
+              errors.append(
+                  "PR body must link a tracking GitHub Issue (e.g. `Closes #12`, `Fixes #4`, or `Refs suyori-project/core#1`)."
+              )
+
+          ev_match = re.search(
+              r"(?ims)^##\s+Verification Evidence\s*$(.*?)(?:^##\s+|\Z)",
+              clean,
+          )
+          if not ev_match:
+              errors.append("PR body must include a `## Verification Evidence` section.")
+          else:
+              ev_text = re.sub(r"(?im)^\s*-\s*(?:command|result)\s*:\s*$", "", ev_match.group(1)).strip()
+              if len(ev_text) < 20:
+                  errors.append(
+                      "`## Verification Evidence` must contain concrete commands and observed test/verification results."
+                  )
+
+          if errors:
+              for err in errors:
+                  print(f"::error::{err}", file=sys.stderr)
+              sys.exit(1)
+
+          print(f"PR governance check passed (issue ref `{issue_ref.group(0)}`, verification evidence present).")
+          PY

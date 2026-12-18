@@ -1,6 +1,6 @@
 name: Feature / Contract Proposal
 description: Propose a new capability, schema addition, or architectural improvement.
-labels: ["enhancement"]
+labels: ["type:feature"]
 body:
   - type: textarea
     id: problem
