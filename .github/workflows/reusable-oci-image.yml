@@ -23,14 +23,25 @@ on:
         type: string
         default: linux/amd64,linux/arm64
       push:
-        description: Push image to GHCR (typically true on semver tags)
+        description: Push image to GHCR (typically true on main and semver tags)
         required: false
         type: boolean
         default: false
+      attest:
+        description: Generate and push SLSA build provenance attestation when pushing
+        required: false
+        type: boolean
+        default: true
+    outputs:
+      digest:
+        description: Published OCI image manifest digest
+        value: ${{ jobs.oci.outputs.digest }}
 
 jobs:
   oci:
     runs-on: ubuntu-latest
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
     permissions:
       contents: read
       packages: write
@@ -60,6 +71,7 @@ jobs:
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=sha,prefix=sha-
+            type=raw,value=main,enable={{is_default_branch}}
 
       - name: Build and optionally push OCI image
         id: build
@@ -77,7 +89,7 @@ jobs:
           provenance: mode=max
 
       - name: Attest build provenance
-        if: inputs.push
+        if: inputs.push && inputs.attest
         uses: actions/attest-build-provenance@v2
         with:
           subject-name: ghcr.io/suyori-project/${{ inputs.image_name }}
