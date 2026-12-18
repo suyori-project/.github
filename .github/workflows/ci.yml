@@ -1,0 +1,38 @@
+name: Organization Config CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Validate workflow and template YAML syntax
+        run: |
+          python3 -m pip install --no-cache-dir pyyaml
+          python3 - <<'PY'
+          from pathlib import Path
+          import yaml
+
+          files = sorted(list(Path(".github/workflows").glob("*.yml")) + list(Path("ISSUE_TEMPLATE").glob("*.yml")))
+          assert files, "No YAML files found to validate"
+          for path in files:
+              yaml.safe_load(path.read_text(encoding="utf-8"))
+              print(f"[yaml ok] {path}")
+          PY
+
+  hygiene:
+    uses: ./.github/workflows/reusable-public-hygiene.yml

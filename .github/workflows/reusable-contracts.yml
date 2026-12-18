@@ -9,6 +9,9 @@ on:
       buf_sha256:
         type: string
         default: "a5207dc47826c273d84ce310b803e802c44d5de7d00e999ab3f240905696a0b8"
+      enforce_breaking:
+        type: boolean
+        default: false
 
 jobs:
   contracts:
@@ -42,7 +45,17 @@ jobs:
 
       - name: Buf breaking check (against main on PRs)
         if: github.event_name == 'pull_request'
-        run: buf breaking --against "https://github.com/${{ github.repository }}.git#branch=main"
+        env:
+          ENFORCE_BREAKING: ${{ inputs.enforce_breaking }}
+        run: |
+          set -euo pipefail
+          if [ "$ENFORCE_BREAKING" = "true" ]; then
+            buf breaking --against "https://github.com/${{ github.repository }}.git#branch=main"
+          else
+            if ! buf breaking --against "https://github.com/${{ github.repository }}.git#branch=main"; then
+              echo "::warning::Advisory pre-1.0 breaking-change diff detected (enforce_breaking=false)."
+            fi
+          fi
 
       - uses: actions/setup-python@v5
         with:

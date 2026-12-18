@@ -4,7 +4,7 @@ A self-hosted media platform for discovering, organizing, and watching anime, sh
 
 Suyori separates your watch library from your media sources. Keep anime, TV shows, and movies cleanly organized with accurate metadata and watch history, connect your preferred trackers and media providers through plugins, and watch across desktop, mobile, and the browser.
 
-> **Early development:** Suyori is actively being built. Our public API contracts and design documentation are live today; the server, plugins, and client applications are under development.
+> **Pre-alpha development:** Suyori is under active development and not yet ready for general deployment. Our current focus is delivering a fully verified end-to-end Anime vertical slice (multi-user OIDC login, PostgreSQL persistence across restarts, bidirectional AniList sync, and real browser playback). Follow live progress on the public [Suyori Roadmap](https://github.com/orgs/suyori-project/projects/1).
 
 ## What Suyori Aims to Do
 
@@ -16,6 +16,7 @@ Suyori separates your watch library from your media sources. Keep anime, TV show
 
 ## Explore
 
+- [Roadmap](https://github.com/orgs/suyori-project/projects/1) — Public issue tracker and current milestone status.
 - [Documentation](https://github.com/suyori-project/docs) — Overview, operator concepts, and developer guides.
-- [Contracts](https://github.com/suyori-project/contracts) — Versioned API protocols and configuration schemas for building plugins and clients.
+- [Contracts](https://github.com/suyori-project/contracts) — Pre-release v1 API protocols and configuration schemas for building plugins and clients.
 - [Contributing](https://github.com/suyori-project/.github/blob/main/CONTRIBUTING.md) — How to participate, report issues, and submit pull requests.

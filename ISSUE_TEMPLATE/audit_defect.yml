@@ -1,0 +1,29 @@
+name: Audit / Maturity Defect
+description: Track an implementation gap, simulated fallback, or missing integration test identified during audit.
+labels: ["type:audit"]
+body:
+  - type: dropdown
+    id: maturity
+    attributes:
+      label: Current Maturity Classification
+      options:
+        - partially implemented
+        - simulated
+        - scaffolded
+        - missing
+    validations:
+      required: true
+  - type: textarea
+    id: findings
+    attributes:
+      label: Concrete Findings (file:line)
+      description: Exact source files, line numbers, and observed gap vs. advertised or required behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Definition of Done / Acceptance Criteria
+      description: Concrete cross-component, container, conformance, or live verification required to close this issue.
+    validations:
+      required: true

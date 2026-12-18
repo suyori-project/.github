@@ -1,8 +1,11 @@
 blank_issues_enabled: false
 contact_links:
+  - name: Public Roadmap
+    url: https://github.com/orgs/suyori-project/projects/1
+    about: Track active milestones, implementation maturity, and open work across public repositories.
   - name: Documentation
     url: https://github.com/suyori-project/docs
-    about: Read architecture, operator, and plugin development guides.
+    about: Read user, operator, and developer guides.
   - name: Contracts & Schemas
     url: https://github.com/suyori-project/contracts
-    about: Browse versioned Protobuf/ConnectRPC definitions and JSON Schemas.
+    about: Browse pre-release v1 Protobuf/ConnectRPC definitions and JSON Schemas.
