@@ -1,0 +1,171 @@
+name: Reusable Deploy Validation CI
+
+on:
+  workflow_call:
+    inputs:
+      working_directory:
+        description: Root directory containing deployment manifests
+        required: false
+        type: string
+        default: "."
+      compose_files:
+        description: Space-separated Docker Compose files to validate (empty to auto-detect)
+        required: false
+        type: string
+        default: ""
+      k8s_path:
+        description: Directory containing Kubernetes or Kustomize manifests
+        required: false
+        type: string
+        default: ""
+      e2e_command:
+        description: Optional E2E validation command to execute after static checks
+        required: false
+        type: string
+        default: ""
+      gitleaks_version:
+        description: gitleaks release version for secret scanning
+        required: false
+        type: string
+        default: "8.30.1"
+      gitleaks_sha256:
+        description: Expected SHA-256 checksum for the gitleaks release archive
+        required: false
+        type: string
+        default: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: ${{ inputs.working_directory }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+
+      - name: Validate YAML manifests
+        run: |
+          set -euo pipefail
+          python3 -m pip install --no-cache-dir pyyaml
+          python3 - <<'PY'
+          from pathlib import Path
+          import yaml
+
+          files = sorted(
+              p for p in list(Path(".").rglob("*.yml")) + list(Path(".").rglob("*.yaml"))
+              if ".git" not in p.parts
+          )
+          for path in files:
+              list(yaml.safe_load_all(path.read_text(encoding="utf-8")))
+              print(f"[yaml ok] {path}")
+          PY
+
+      - name: Validate Docker Compose manifests
+        env:
+          COMPOSE_FILES: ${{ inputs.compose_files }}
+        run: |
+          set -euo pipefail
+          if [ -n "${COMPOSE_FILES}" ]; then
+            read -r -a files <<< "${COMPOSE_FILES}"
+          else
+            mapfile -t files < <(find . -maxdepth 4 -type f \( -name 'compose.yml' -o -name 'compose.yaml' -o -name 'docker-compose*.yml' -o -name 'docker-compose*.yaml' \) | sort)
+          fi
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "No Docker Compose files detected; skipping."
+            exit 0
+          fi
+          for f in "${files[@]}"; do
+            echo "Validating ${f}"
+            docker compose -f "${f}" config --quiet
+          done
+
+      - name: Validate Dockerfiles
+        run: |
+          set -euo pipefail
+          mapfile -t dockerfiles < <(find . -maxdepth 4 -type f \( -name 'Dockerfile' -o -name 'Dockerfile.*' \) | sort)
+          if [ "${#dockerfiles[@]}" -eq 0 ]; then
+            echo "No Dockerfiles detected; skipping."
+            exit 0
+          fi
+          for df in "${dockerfiles[@]}"; do
+            echo "Checking ${df}"
+            test -s "${df}"
+            grep -Eq '^[[:space:]]*FROM[[:space:]]+' "${df}"
+          done
+
+      - name: Validate Kubernetes / Kustomize manifests
+        if: inputs.k8s_path != ''
+        env:
+          K8S_PATH: ${{ inputs.k8s_path }}
+        run: |
+          set -euo pipefail
+          if [ ! -d "${K8S_PATH}" ]; then
+            echo "::error::k8s_path '${K8S_PATH}' does not exist."
+            exit 1
+          fi
+          if [ -f "${K8S_PATH}/kustomization.yaml" ] || [ -f "${K8S_PATH}/kustomization.yml" ]; then
+            kubectl kustomize "${K8S_PATH}" > /tmp/rendered-k8s.yaml
+            echo "Rendered kustomize output ($(wc -l < /tmp/rendered-k8s.yaml) lines)."
+          else
+            python3 - <<'PY'
+          import os
+          from pathlib import Path
+          import yaml
+
+          root = Path(os.environ["K8S_PATH"])
+          docs = 0
+          for path in sorted(list(root.rglob("*.yml")) + list(root.rglob("*.yaml"))):
+              for doc in yaml.safe_load_all(path.read_text(encoding="utf-8")):
+                  if doc is None:
+                      continue
+                  if not isinstance(doc, dict) or "apiVersion" not in doc or "kind" not in doc:
+                      raise SystemExit(f"::error::{path}: missing apiVersion/kind in Kubernetes manifest")
+                  docs += 1
+          print(f"Validated {docs} Kubernetes manifest document(s) under {root}.")
+          PY
+          fi
+
+      - name: Run E2E validation command
+        if: inputs.e2e_command != ''
+        env:
+          E2E_COMMAND: ${{ inputs.e2e_command }}
+        run: |
+          set -euo pipefail
+          bash -euo pipefail -c "${E2E_COMMAND}"
+
+  hygiene:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+
+      - name: Secret scan (verified gitleaks CLI)
+        env:
+          GITLEAKS_VERSION: ${{ inputs.gitleaks_version }}
+          GITLEAKS_SHA256: ${{ inputs.gitleaks_sha256 }}
+        run: |
+          set -euo pipefail
+          curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" -o /tmp/gitleaks.tar.gz
+          echo "${GITLEAKS_SHA256}  /tmp/gitleaks.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/gitleaks.tar.gz -C /tmp gitleaks
+          install -m 0755 /tmp/gitleaks /usr/local/bin/gitleaks
+          gitleaks git --no-banner --redact --verbose
+
+      - name: Public firewall and license check
+        run: |
+          set -euo pipefail
+          test -s LICENSE || { test -s LICENSE-MIT && test -s LICENSE-APACHE; }
+          test -s THIRD_PARTY_NOTICES.md
+          if grep -Eiq '^\s*license\s*=\s*"UNLICENSED"' Cargo.toml package.json pyproject.toml 2>/dev/null; then
+            echo "::error::Public repositories must never declare UNLICENSED."
+            exit 1
+          fi

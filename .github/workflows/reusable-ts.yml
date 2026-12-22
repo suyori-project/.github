@@ -1,0 +1,101 @@
+name: Reusable TypeScript CI
+
+on:
+  workflow_call:
+    inputs:
+      node_version:
+        description: Node.js version to install
+        required: false
+        type: string
+        default: "22"
+      working_directory:
+        description: Directory containing package.json and package-lock.json
+        required: false
+        type: string
+        default: "."
+      run_audit:
+        description: Run npm audit for dependency advisories
+        required: false
+        type: boolean
+        default: true
+      audit_level:
+        description: Minimum vulnerability severity that fails npm audit
+        required: false
+        type: string
+        default: "high"
+      gitleaks_version:
+        description: gitleaks release version for secret scanning
+        required: false
+        type: string
+        default: "8.30.1"
+      gitleaks_sha256:
+        description: Expected SHA-256 checksum for the gitleaks release archive
+        required: false
+        type: string
+        default: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+
+jobs:
+  typescript:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: ${{ inputs.working_directory }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: ${{ inputs.node_version }}
+          cache: npm
+          cache-dependency-path: ${{ inputs.working_directory }}/package-lock.json
+
+      - name: Install dependencies (npm ci)
+        run: npm ci --no-audit --no-fund
+
+      - name: Typecheck
+        run: npm run --if-present typecheck
+
+      - name: Test
+        run: npm test --if-present
+
+      - name: Build
+        run: npm run --if-present build
+
+      - name: Dependency audit (npm audit)
+        if: inputs.run_audit
+        env:
+          AUDIT_LEVEL: ${{ inputs.audit_level }}
+        run: npm audit --audit-level="${AUDIT_LEVEL}"
+
+  hygiene:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+
+      - name: Secret scan (verified gitleaks CLI)
+        env:
+          GITLEAKS_VERSION: ${{ inputs.gitleaks_version }}
+          GITLEAKS_SHA256: ${{ inputs.gitleaks_sha256 }}
+        run: |
+          set -euo pipefail
+          curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" -o /tmp/gitleaks.tar.gz
+          echo "${GITLEAKS_SHA256}  /tmp/gitleaks.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/gitleaks.tar.gz -C /tmp gitleaks
+          install -m 0755 /tmp/gitleaks /usr/local/bin/gitleaks
+          gitleaks git --no-banner --redact --verbose
+
+      - name: Public firewall and license check
+        run: |
+          set -euo pipefail
+          test -s LICENSE || { test -s LICENSE-MIT && test -s LICENSE-APACHE; }
+          test -s THIRD_PARTY_NOTICES.md
+          if grep -Eiq '"license"\s*:\s*"UNLICENSED"' package.json 2>/dev/null; then
+            echo "::error::Public repositories must never declare UNLICENSED."
+            exit 1
+          fi
