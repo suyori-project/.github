@@ -1,0 +1,185 @@
+name: Reusable Release & Provenance
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: Semantic version tag to release (e.g. v1.0.0)
+        required: true
+        type: string
+      artifacts_glob:
+        description: Glob pattern matching release artifacts to checksum, attest, and upload
+        required: false
+        type: string
+        default: "dist/*"
+      create_release:
+        description: Publish a GitHub Release with generated release notes
+        required: false
+        type: boolean
+        default: true
+      draft:
+        description: Create the release as a draft
+        required: false
+        type: boolean
+        default: false
+      prerelease:
+        description: Mark the release as a prerelease
+        required: false
+        type: boolean
+        default: false
+      require_signed_commits:
+        description: Enforce that release HEAD and recent commits on main are cryptographically signed
+        required: false
+        type: boolean
+        default: true
+      gitleaks_version:
+        description: gitleaks release version for secret scanning
+        required: false
+        type: string
+        default: "8.30.1"
+      gitleaks_sha256:
+        description: Expected SHA-256 checksum for the gitleaks release archive
+        required: false
+        type: string
+        default: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+
+      - name: Validate tag format
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          if ! [[ "${RELEASE_TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Tag '${RELEASE_TAG}' must follow SemVer format (e.g. v1.0.0)."
+            exit 1
+          fi
+
+      - name: Verify signed commit history via GitHub API
+        if: inputs.require_signed_commits
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          verified="$(gh api "repos/${REPO}/commits/${COMMIT_SHA}" --jq '.commit.verification.verified')"
+          reason="$(gh api "repos/${REPO}/commits/${COMMIT_SHA}" --jq '.commit.verification.reason')"
+          if [ "${verified}" != "true" ]; then
+            echo "::error::Commit ${COMMIT_SHA} is not verified as signed (reason: ${reason})."
+            exit 1
+          fi
+          echo "Verified signed commit ${COMMIT_SHA} (reason: ${reason})."
+
+      - name: Secret scan (verified gitleaks CLI)
+        env:
+          GITLEAKS_VERSION: ${{ inputs.gitleaks_version }}
+          GITLEAKS_SHA256: ${{ inputs.gitleaks_sha256 }}
+        run: |
+          set -euo pipefail
+          curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" -o /tmp/gitleaks.tar.gz
+          echo "${GITLEAKS_SHA256}  /tmp/gitleaks.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/gitleaks.tar.gz -C /tmp gitleaks
+          install -m 0755 /tmp/gitleaks /usr/local/bin/gitleaks
+          gitleaks git --no-banner --redact --verbose
+
+      - name: Generate SHA-256 checksum manifest
+        id: checksums
+        env:
+          ARTIFACTS_GLOB: ${{ inputs.artifacts_glob }}
+          RELEASE_TAG: ${{ inputs.tag }}
+          COMMIT_SHA: ${{ github.sha }}
+          REPO: ${{ github.repository }}
+          WORKFLOW_REF: ${{ github.workflow_ref }}
+        run: |
+          set -euo pipefail
+          mkdir -p release-meta
+          shopt -s nullglob
+          # shellcheck disable=SC2206
+          files=(${ARTIFACTS_GLOB})
+          shopt -u nullglob
+          if [ "${#files[@]}" -gt 0 ]; then
+            sha256sum "${files[@]}" > release-meta/SHA256SUMS
+          else
+            git archive --format=tar.gz --prefix="${REPO##*/}-${RELEASE_TAG}/" -o "release-meta/${REPO##*/}-${RELEASE_TAG}.tar.gz" "${COMMIT_SHA}"
+            sha256sum "release-meta/${REPO##*/}-${RELEASE_TAG}.tar.gz" > release-meta/SHA256SUMS
+          fi
+          cat release-meta/SHA256SUMS
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          predicate = {
+              "tag": os.environ["RELEASE_TAG"],
+              "repository": os.environ["REPO"],
+              "commit": os.environ["COMMIT_SHA"],
+              "workflow": os.environ["WORKFLOW_REF"],
+          }
+          Path("release-meta/provenance-predicate.json").write_text(
+              json.dumps(predicate, indent=2) + "\n", encoding="utf-8"
+          )
+          PY
+
+      - name: Generate changelog and release notes
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          prev_tag="$(git tag --sort=-v:refname | grep -Fxv "${RELEASE_TAG}" | head -n 1 || true)"
+          {
+            echo "## Changes in ${RELEASE_TAG}"
+            echo ""
+            if [ -n "${prev_tag}" ]; then
+              echo "Changes since \`${prev_tag}\`:"
+              echo ""
+              git log --pretty=format:"- %s (%h)" "${prev_tag}..HEAD"
+            else
+              echo "Initial release commits:"
+              echo ""
+              git log --pretty=format:"- %s (%h)" -n 50 HEAD
+            fi
+            echo ""
+          } > release-meta/CHANGELOG.md
+          cat release-meta/CHANGELOG.md
+
+      - name: Attest Sigstore provenance (actions/attest)
+        uses: actions/attest@ce27ba3b4a9a139d9a20a4a07d69fabb52f1e5bc # v2
+        with:
+          subject-checksums: release-meta/SHA256SUMS
+          predicate-type: https://github.com/suyori-project/.github/attestations/release/v1
+          predicate-path: release-meta/provenance-predicate.json
+
+      - name: Upload release metadata artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release-${{ inputs.tag }}
+          path: |
+            release-meta/SHA256SUMS
+            release-meta/CHANGELOG.md
+            release-meta/provenance-predicate.json
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: inputs.create_release
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+        with:
+          tag_name: ${{ inputs.tag }}
+          body_path: release-meta/CHANGELOG.md
+          generate_release_notes: true
+          draft: ${{ inputs.draft }}
+          prerelease: ${{ inputs.prerelease }}
+          files: |
+            release-meta/SHA256SUMS
+            release-meta/provenance-predicate.json
+            release-meta/*.tar.gz

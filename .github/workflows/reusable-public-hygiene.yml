@@ -35,7 +35,7 @@ jobs:
       - name: Check repository license and notice files
         run: |
           set -euo pipefail
-          test -s LICENSE || (test -s LICENSE-MIT && test -s LICENSE-APACHE)
+          test -s LICENSE || { test -s LICENSE-MIT && test -s LICENSE-APACHE; }
           test -s THIRD_PARTY_NOTICES.md
           if grep -Eiq '^\s*license\s*=\s*"UNLICENSED"' Cargo.toml package.json pyproject.toml 2>/dev/null; then
             echo "::error::Public repositories must never declare UNLICENSED."
