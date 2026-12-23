@@ -12,6 +12,9 @@ on:
       enforce_breaking:
         type: boolean
         default: false
+      breaking_against_tag:
+        type: string
+        default: ""
 
 jobs:
   contracts:
@@ -22,6 +25,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          fetch-tags: true
 
       - name: Install verified buf CLI
         env:
@@ -55,6 +59,18 @@ jobs:
             if ! buf breaking --against "https://github.com/${{ github.repository }}.git#branch=main"; then
               echo "::warning::Advisory pre-1.0 breaking-change diff detected (enforce_breaking=false)."
             fi
+          fi
+
+      - name: Buf breaking check (against release baseline tag)
+        env:
+          ENFORCE_BREAKING: ${{ inputs.enforce_breaking }}
+          BREAKING_TAG: ${{ inputs.breaking_against_tag }}
+        run: |
+          set -euo pipefail
+          if [ -n "$BREAKING_TAG" ]; then
+            buf breaking --against ".git#tag=${BREAKING_TAG}"
+          elif [ "$ENFORCE_BREAKING" = "true" ] && git rev-parse -q --verify refs/tags/v1.0.0 >/dev/null; then
+            buf breaking --against ".git#tag=v1.0.0"
           fi
 
       - uses: actions/setup-python@v5
